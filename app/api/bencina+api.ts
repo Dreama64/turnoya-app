@@ -21,8 +21,11 @@ export interface PrecioCNE {
   autoservicio: boolean;
 }
 
+export type RegionApp = 'ohiggins' | 'rm';
+
 export interface EstacionCNE {
   id: string;
+  region: RegionApp | null;
   marca: string;
   nombre: string | null;
   direccion: string;
@@ -35,8 +38,64 @@ export interface EstacionCNE {
 
 class CneAuthError extends Error {}
 
+// Comunas por región, para clasificar estaciones cuando la CNE no trae el código de región.
+const COMUNAS_OHIGGINS = [
+  'rancagua', 'codegua', 'coinco', 'coltauco', 'donihue', 'graneros', 'las cabras', 'machali',
+  'malloa', 'mostazal', 'san francisco de mostazal', 'olivar', 'el olivar', 'peumo', 'pichidegua',
+  'quinta de tilcoco', 'rengo', 'requinoa', 'san vicente', 'san vicente de tagua tagua', 'pichilemu',
+  'la estrella', 'litueche', 'marchigue', 'navidad', 'paredones', 'san fernando', 'chepica',
+  'chimbarongo', 'lolol', 'nancagua', 'palmilla', 'peralillo', 'placilla', 'pumanque', 'santa cruz',
+];
+const COMUNAS_RM = [
+  'santiago', 'cerrillos', 'cerro navia', 'conchali', 'el bosque', 'estacion central', 'huechuraba',
+  'independencia', 'la cisterna', 'la florida', 'la granja', 'la pintana', 'la reina', 'las condes',
+  'lo barnechea', 'lo espejo', 'lo prado', 'macul', 'maipu', 'nunoa', 'pedro aguirre cerda',
+  'penalolen', 'providencia', 'pudahuel', 'quilicura', 'quinta normal', 'recoleta', 'renca',
+  'san joaquin', 'san miguel', 'san ramon', 'vitacura', 'puente alto', 'pirque', 'san jose de maipo',
+  'colina', 'lampa', 'tiltil', 'til til', 'san bernardo', 'buin', 'calera de tango', 'paine',
+  'melipilla', 'alhue', 'curacavi', 'maria pinto', 'san pedro', 'talagante', 'el monte',
+  'isla de maipo', 'padre hurtado', 'penaflor',
+];
+
+function normalizarTexto(v: string): string {
+  return v
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function regionDe(raw: any, comuna: string | null): RegionApp | null {
+  const ubic = raw.ubicacion ?? {};
+  // 1) Código de región (6 = O'Higgins, 13 = Metropolitana)
+  const codigos = [ubic.id_region, ubic.codigo_region, ubic.region_id, raw.id_region, raw.codigo_region];
+  for (const c of codigos) {
+    const n = parseInt(String(c ?? ''), 10);
+    if (n === 6) return 'ohiggins';
+    if (n === 13) return 'rm';
+  }
+  // 2) Nombre de región
+  const nombres = [ubic.nombre_region, ubic.region, raw.nombre_region, raw.region];
+  for (const n of nombres) {
+    if (typeof n !== 'string') continue;
+    const t = normalizarTexto(n);
+    if (t.includes('higgins')) return 'ohiggins';
+    if (t.includes('metropolitana')) return 'rm';
+  }
+  // 3) Nombre de comuna
+  if (comuna) {
+    const t = normalizarTexto(comuna);
+    if (COMUNAS_OHIGGINS.includes(t)) return 'ohiggins';
+    if (COMUNAS_RM.includes(t)) return 'rm';
+  }
+  return null;
+}
+
 let tokenCache: string | null = null;
 let estacionesCache: { data: EstacionCNE[]; obtenidoEn: number } | null = null;
+let avisoRegionMostrado = false;
 
 async function fetchConTimeout(url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
@@ -141,12 +200,15 @@ function normalizar(raw: any): EstacionCNE | null {
     };
   }
 
+  const comuna = texto(ubic.nombre_comuna) ?? texto(ubic.comuna) ?? texto(raw.comuna);
+
   return {
     id: texto(raw.codigo) ?? `${lat},${lng}`,
+    region: regionDe(raw, comuna),
     marca: texto(raw.distribuidor?.marca) ?? 'Sin marca',
     nombre: texto(raw.razon_social) ?? texto(raw.nombre),
     direccion: texto(ubic.direccion) ?? '',
-    comuna: texto(ubic.nombre_comuna) ?? texto(ubic.comuna) ?? texto(raw.comuna),
+    comuna,
     lat,
     lng,
     precios,
@@ -159,31 +221,58 @@ async function obtenerEstaciones(): Promise<{ data: EstacionCNE[]; obtenidoEn: n
   }
   const lista = await pedirEstaciones();
   const data = lista.map(normalizar).filter((e): e is EstacionCNE => e !== null);
+  if (!avisoRegionMostrado && data.length > 0 && data.every((e) => e.region === null)) {
+    avisoRegionMostrado = true;
+    console.warn(
+      '[bencina] No se pudo detectar la región de ninguna estación. Ejemplo de estación cruda:',
+      JSON.stringify(lista[0]).slice(0, 1500)
+    );
+  }
   estacionesCache = { data, obtenidoEn: Date.now() };
   return estacionesCache;
 }
 
+function filtrar(
+  data: EstacionCNE[],
+  opciones: { region: RegionApp | null; lat: number; lng: number; radioKm: number; limite: number }
+): EstacionCNE[] {
+  const tieneUbicacion = isFinite(opciones.lat) && isFinite(opciones.lng);
+  let lista = data;
+
+  if (opciones.region) {
+    lista = lista.filter((e) => e.region === opciones.region);
+  }
+  if (tieneUbicacion) {
+    lista = lista.map((e) => ({
+      ...e,
+      distanciaKm: calculateDistanceKm(opciones.lat, opciones.lng, e.lat, e.lng),
+    }));
+    if (!opciones.region) {
+      lista = lista.filter((e) => (e.distanciaKm ?? Infinity) <= opciones.radioKm);
+    }
+    lista = [...lista].sort((a, b) => (a.distanciaKm ?? 0) - (b.distanciaKm ?? 0));
+  }
+  return lista.slice(0, opciones.limite);
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  const regionParam = url.searchParams.get('region');
+  const region: RegionApp | null =
+    regionParam === 'ohiggins' || regionParam === 'rm' ? regionParam : null;
   const lat = parseFloat(url.searchParams.get('lat') ?? '');
   const lng = parseFloat(url.searchParams.get('lng') ?? '');
   const radioKm = Math.min(parseFloat(url.searchParams.get('radio') ?? '') || 25, 200);
-  const limite = Math.min(parseInt(url.searchParams.get('limite') ?? '', 10) || 150, 500);
+  const limite = Math.min(parseInt(url.searchParams.get('limite') ?? '', 10) || 800, 2000);
 
-  if (!isFinite(lat) || !isFinite(lng)) {
-    return Response.json({ error: 'Faltan los parámetros lat y lng.' }, { status: 400 });
+  if (!region && (!isFinite(lat) || !isFinite(lng))) {
+    return Response.json({ error: 'Indica una región o los parámetros lat y lng.' }, { status: 400 });
   }
+  const opciones = { region, lat, lng, radioKm, limite };
 
   try {
     const { data, obtenidoEn } = await obtenerEstaciones();
-
-    const cercanas = data
-      .map((e) => ({ ...e, distanciaKm: calculateDistanceKm(lat, lng, e.lat, e.lng) }))
-      .filter((e) => e.distanciaKm <= radioKm)
-      .sort((a, b) => a.distanciaKm - b.distanciaKm)
-      .slice(0, limite);
-
-    return Response.json({ estaciones: cercanas, obtenidoEn });
+    return Response.json({ estaciones: filtrar(data, opciones), obtenidoEn });
   } catch (error) {
     if (error instanceof CneAuthError) {
       console.error('[bencina]', error.message);
@@ -195,12 +284,11 @@ export async function GET(request: Request) {
     console.error('[bencina] Error consultando la CNE:', error);
     // Si hay datos anteriores en caché, mejor mostrar esos marcados como antiguos que nada.
     if (estacionesCache) {
-      const cercanas = estacionesCache.data
-        .map((e) => ({ ...e, distanciaKm: calculateDistanceKm(lat, lng, e.lat, e.lng) }))
-        .filter((e) => e.distanciaKm <= radioKm)
-        .sort((a, b) => a.distanciaKm - b.distanciaKm)
-        .slice(0, limite);
-      return Response.json({ estaciones: cercanas, obtenidoEn: estacionesCache.obtenidoEn, desactualizado: true });
+      return Response.json({
+        estaciones: filtrar(estacionesCache.data, opciones),
+        obtenidoEn: estacionesCache.obtenidoEn,
+        desactualizado: true,
+      });
     }
     return Response.json({ error: 'No se pudo consultar la CNE.' }, { status: 502 });
   }

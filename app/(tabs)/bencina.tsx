@@ -11,24 +11,30 @@ import {
   StatusBar,
   SafeAreaView,
   RefreshControl,
+  TextInput,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useTheme } from '../../context/ThemeContext';
-import { formatDistance } from '../../utils/distance';
+import { calculateDistanceKm, formatDistance } from '../../utils/distance';
 import {
   COMBUSTIBLES,
   Estacion,
   TipoCombustible,
-  getBencinerasCercanas,
+  getBencinerasRegion,
   precioDe,
 } from '../../services/bencina';
 
-// Si no hay GPS, buscamos alrededor de la capital de la región elegida en Opciones.
-const CENTRO_REGION = {
-  '8': { lat: -34.1701, lng: -70.7407, nombre: 'Rancagua' },
-  '7': { lat: -33.4489, lng: -70.6693, nombre: 'Santiago' },
+// El selector de región es el mismo de toda la app ('8' = O'Higgins, '7' = Metropolitana).
+const REGIONES = {
+  '8': { api: 'ohiggins', nombre: "Región de O'Higgins", corto: "O'Higgins" },
+  '7': { api: 'rm', nombre: 'Región Metropolitana', corto: 'Metropolitana' },
 } as const;
+
+function sinTildes(v: string): string {
+  return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
 
 type Orden = 'precio' | 'distancia';
 
@@ -44,40 +50,23 @@ function formatearFecha(fecha: string | null, hora: string | null): string | nul
 }
 
 export default function BencinaScreen() {
-  const { colors, region } = useTheme();
+  const { colors, region, setRegion } = useTheme();
   const [estaciones, setEstaciones] = useState<Estacion[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [desactualizado, setDesactualizado] = useState(false);
-  const [usandoGps, setUsandoGps] = useState(false);
   const [combustible, setCombustible] = useState<TipoCombustible>('93');
   const [orden, setOrden] = useState<Orden>('precio');
+  const [busqueda, setBusqueda] = useState('');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
 
   const cargar = useCallback(
     async (esRefresh = false) => {
       esRefresh ? setRefreshing(true) : setLoading(true);
       setError(null);
-
-      let lat: number = CENTRO_REGION[region].lat;
-      let lng: number = CENTRO_REGION[region].lng;
-      let gps = false;
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        if (status === 'granted') {
-          const pos = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
-          });
-          lat = pos.coords.latitude;
-          lng = pos.coords.longitude;
-          gps = true;
-        }
-      } catch {
-        // sin GPS: seguimos con el centro de la región
-      }
-      setUsandoGps(gps);
-
-      const resultado = await getBencinerasCercanas(lat, lng, 25);
+      const resultado = await getBencinerasRegion(REGIONES[region].api);
       if (resultado.error) {
         setError(resultado.error);
       } else {
@@ -92,15 +81,47 @@ export default function BencinaScreen() {
 
   useEffect(() => {
     cargar();
+    setBusqueda('');
   }, [cargar]);
 
+  const elegirOrden = async (nuevo: Orden) => {
+    if (nuevo === 'precio' || coords) {
+      setOrden(nuevo);
+      return;
+    }
+    setGpsLoading(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permiso necesario', 'Concede permiso de ubicación para ver las bencineras más cercanas.');
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      setOrden('distancia');
+    } catch {
+      Alert.alert('GPS no disponible', 'No pudimos determinar tu ubicación. Revisa que el GPS esté activo.');
+    } finally {
+      setGpsLoading(false);
+    }
+  };
+
   const lista = useMemo(() => {
-    const conPrecio = estaciones.filter((e) => precioDe(e, combustible) !== null);
-    return conPrecio.sort((a, b) => {
+    const texto = sinTildes(busqueda.trim());
+    const filtradas = estaciones
+      .filter((e) => precioDe(e, combustible) !== null)
+      .filter(
+        (e) =>
+          texto === '' ||
+          sinTildes(`${e.comuna ?? ''} ${e.direccion} ${e.marca}`).includes(texto)
+      )
+      .map((e) => (coords ? { ...e, distanciaKm: calculateDistanceKm(coords.lat, coords.lng, e.lat, e.lng) } : e));
+
+    return filtradas.sort((a, b) => {
       if (orden === 'distancia') return (a.distanciaKm ?? 0) - (b.distanciaKm ?? 0);
       return precioDe(a, combustible)!.precio - precioDe(b, combustible)!.precio;
     });
-  }, [estaciones, combustible, orden]);
+  }, [estaciones, combustible, orden, busqueda, coords]);
 
   const precioMinimo = lista.length > 0 ? Math.min(...lista.map((e) => precioDe(e, combustible)!.precio)) : null;
 
@@ -113,8 +134,6 @@ export default function BencinaScreen() {
     Linking.openURL(url);
   };
 
-  const nombreZona = usandoGps ? 'tu ubicación' : CENTRO_REGION[region].nombre;
-
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={colors.statusBarStyle} backgroundColor={colors.background} translucent={false} />
@@ -124,6 +143,36 @@ export default function BencinaScreen() {
         <Text style={[styles.brandSubtitle, { color: colors.subtext }]}>
           Precios oficiales informados a la CNE
         </Text>
+
+        <View style={[styles.regionContainer, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          {(['8', '7'] as const).map((r) => (
+            <TouchableOpacity
+              key={r}
+              style={[styles.regionOption, region === r && { backgroundColor: colors.primary }]}
+              onPress={() => setRegion(r)}
+            >
+              <Text style={[styles.regionOptionText, { color: region === r ? '#FFFFFF' : colors.subtext }]}>
+                {REGIONES[r].nombre}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      <View style={[styles.searchContainer, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <Ionicons name="search-outline" size={18} color={colors.subtext} />
+        <TextInput
+          style={[styles.searchInput, { color: colors.text }]}
+          placeholder="Buscar por comuna, calle o marca..."
+          placeholderTextColor={colors.subtext}
+          value={busqueda}
+          onChangeText={setBusqueda}
+        />
+        {busqueda.length > 0 && (
+          <TouchableOpacity onPress={() => setBusqueda('')}>
+            <Ionicons name="close-circle" size={18} color={colors.subtext} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Selector de combustible */}
@@ -154,7 +203,8 @@ export default function BencinaScreen() {
           return (
             <TouchableOpacity
               key={o}
-              onPress={() => setOrden(o)}
+              onPress={() => elegirOrden(o)}
+              disabled={gpsLoading}
               style={[
                 styles.sortButton,
                 { backgroundColor: colors.card, borderColor: colors.cardBorder },
@@ -162,11 +212,15 @@ export default function BencinaScreen() {
               ]}
               activeOpacity={0.8}
             >
-              <Ionicons
-                name={o === 'precio' ? 'pricetag-outline' : 'navigate-outline'}
-                size={15}
-                color={activo ? colors.primary : colors.subtext}
-              />
+              {o === 'distancia' && gpsLoading ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons
+                  name={o === 'precio' ? 'pricetag-outline' : 'navigate-outline'}
+                  size={15}
+                  color={activo ? colors.primary : colors.subtext}
+                />
+              )}
               <Text style={[styles.sortText, { color: activo ? colors.primary : colors.subtext }]}>
                 {o === 'precio' ? 'Más barata' : 'Más cercana'}
               </Text>
@@ -187,7 +241,9 @@ export default function BencinaScreen() {
       <View style={styles.statusRow}>
         <View style={[styles.pulseDot, { backgroundColor: colors.primary }]} />
         <Text style={[styles.statusLabel, { color: colors.subtext }]}>
-          {loading ? 'Consultando precios...' : `${lista.length} estaciones a 25 km de ${nombreZona}`}
+          {loading
+            ? 'Consultando precios...'
+            : `${lista.length} estaciones en ${busqueda.trim() ? `"${busqueda.trim()}"` : REGIONES[region].nombre}`}
         </Text>
       </View>
 
@@ -229,7 +285,7 @@ export default function BencinaScreen() {
               <Ionicons name="car-outline" size={40} color={colors.subtext} />
               <Text style={[styles.emptyTitle, { color: colors.text }]}>Sin resultados</Text>
               <Text style={[styles.emptySubtitle, { color: colors.subtext }]}>
-                Ninguna estación cercana informa precio para este combustible.
+                Ninguna estación de la búsqueda informa precio para este combustible.
               </Text>
             </View>
           }
@@ -311,7 +367,22 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   brandTitle: { fontSize: 24, fontWeight: '900', letterSpacing: 0.5 },
-  brandSubtitle: { fontSize: 13 },
+  brandSubtitle: { fontSize: 13, marginBottom: 10 },
+  regionContainer: { flexDirection: 'row', borderRadius: 12, padding: 3, borderWidth: 1, alignSelf: 'flex-start' },
+  regionOption: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 9 },
+  regionOptionText: { fontSize: 12, fontWeight: '700' },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 20,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderWidth: 1,
+    gap: 8,
+    marginBottom: 10,
+  },
+  searchInput: { flex: 1, fontSize: 14, padding: 0 },
   chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 20, marginBottom: 10 },
   chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
   chipText: { fontSize: 13, fontWeight: '700' },

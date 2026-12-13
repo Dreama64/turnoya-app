@@ -8,8 +8,11 @@ export interface PrecioCombustible {
   autoservicio: boolean;
 }
 
+export type RegionBencina = 'ohiggins' | 'rm';
+
 export interface Estacion {
   id: string;
+  region: RegionBencina | null;
   marca: string;
   nombre: string | null;
   direccion: string;
@@ -42,16 +45,16 @@ export function precioDe(estacion: Estacion, tipo: TipoCombustible): PrecioCombu
   return estacion.precios[tipo] ?? estacion.precios[`A${tipo}`] ?? null;
 }
 
-export async function getBencinerasCercanas(
-  lat: number,
-  lng: number,
-  radioKm = 25
+// Trae todas las estaciones de la región. Si hay coordenadas, vienen ordenadas por cercanía.
+export async function getBencinerasRegion(
+  region: RegionBencina,
+  coords?: { lat: number; lng: number } | null
 ): Promise<ResultadoBencina> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 40000);
 
   try {
-    const params = `lat=${lat}&lng=${lng}&radio=${radioKm}`;
+    const params = coords ? `region=${region}&lat=${coords.lat}&lng=${coords.lng}` : `region=${region}`;
     const res = await fetch(getApiUrl(`/api/bencina?${params}`), {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
