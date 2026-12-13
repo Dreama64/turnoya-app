@@ -13,6 +13,7 @@ import {
   RefreshControl,
   TextInput,
   Alert,
+  Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
@@ -50,7 +51,7 @@ function formatearFecha(fecha: string | null, hora: string | null): string | nul
 }
 
 export default function BencinaScreen() {
-  const { colors, region, setRegion } = useTheme();
+  const { colors, region, setRegion, isDark } = useTheme();
   const [estaciones, setEstaciones] = useState<Estacion[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,6 +60,9 @@ export default function BencinaScreen() {
   const [combustible, setCombustible] = useState<TipoCombustible>('93');
   const [orden, setOrden] = useState<Orden>('precio');
   const [busqueda, setBusqueda] = useState('');
+  const [comuna, setComuna] = useState('Todas');
+  const [modalVisible, setModalVisible] = useState(false);
+  const [modalBusqueda, setModalBusqueda] = useState('');
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
 
@@ -82,11 +86,16 @@ export default function BencinaScreen() {
   useEffect(() => {
     cargar();
     setBusqueda('');
+    setComuna('Todas');
   }, [cargar]);
 
-  const elegirOrden = async (nuevo: Orden) => {
-    if (nuevo === 'precio' || coords) {
-      setOrden(nuevo);
+  const alternarGps = async () => {
+    if (orden === 'distancia') {
+      setOrden('precio');
+      return;
+    }
+    if (coords) {
+      setOrden('distancia');
       return;
     }
     setGpsLoading(true);
@@ -106,10 +115,22 @@ export default function BencinaScreen() {
     }
   };
 
+  const comunas = useMemo(() => {
+    const set = new Set<string>();
+    estaciones.forEach((e) => e.comuna && set.add(e.comuna));
+    return ['Todas', ...Array.from(set).sort((a, b) => a.localeCompare(b, 'es'))];
+  }, [estaciones]);
+
+  const comunasModal = useMemo(() => {
+    const t = sinTildes(modalBusqueda.trim());
+    return t ? comunas.filter((c) => sinTildes(c).includes(t)) : comunas;
+  }, [comunas, modalBusqueda]);
+
   const lista = useMemo(() => {
     const texto = sinTildes(busqueda.trim());
     const filtradas = estaciones
       .filter((e) => precioDe(e, combustible) !== null)
+      .filter((e) => comuna === 'Todas' || e.comuna === comuna)
       .filter(
         (e) =>
           texto === '' ||
@@ -121,7 +142,7 @@ export default function BencinaScreen() {
       if (orden === 'distancia') return (a.distanciaKm ?? 0) - (b.distanciaKm ?? 0);
       return precioDe(a, combustible)!.precio - precioDe(b, combustible)!.precio;
     });
-  }, [estaciones, combustible, orden, busqueda, coords]);
+  }, [estaciones, combustible, orden, busqueda, coords, comuna]);
 
   const precioMinimo = lista.length > 0 ? Math.min(...lista.map((e) => precioDe(e, combustible)!.precio)) : null;
 
@@ -163,7 +184,7 @@ export default function BencinaScreen() {
         <Ionicons name="search-outline" size={18} color={colors.subtext} />
         <TextInput
           style={[styles.searchInput, { color: colors.text }]}
-          placeholder="Buscar por comuna, calle o marca..."
+          placeholder="Buscar por calle o marca..."
           placeholderTextColor={colors.subtext}
           value={busqueda}
           onChangeText={setBusqueda}
@@ -196,37 +217,49 @@ export default function BencinaScreen() {
         })}
       </View>
 
-      {/* Orden */}
+      {/* Comuna + GPS */}
       <View style={styles.controlsRow}>
-        {(['precio', 'distancia'] as Orden[]).map((o) => {
-          const activo = o === orden;
-          return (
-            <TouchableOpacity
-              key={o}
-              onPress={() => elegirOrden(o)}
-              disabled={gpsLoading}
-              style={[
-                styles.sortButton,
-                { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                activo && { borderColor: colors.primary },
-              ]}
-              activeOpacity={0.8}
-            >
-              {o === 'distancia' && gpsLoading ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Ionicons
-                  name={o === 'precio' ? 'pricetag-outline' : 'navigate-outline'}
-                  size={15}
-                  color={activo ? colors.primary : colors.subtext}
-                />
-              )}
-              <Text style={[styles.sortText, { color: activo ? colors.primary : colors.subtext }]}>
-                {o === 'precio' ? 'Más barata' : 'Más cercana'}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+        <TouchableOpacity
+          style={[styles.dropdownButton, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+          onPress={() => {
+            setModalBusqueda('');
+            setModalVisible(true);
+          }}
+          activeOpacity={0.8}
+        >
+          <View style={styles.dropdownLeft}>
+            <Ionicons name="location-outline" size={16} color={colors.primary} />
+            <Text style={[styles.dropdownLabel, { color: colors.subtext }]}>Comuna:</Text>
+            <Text style={[styles.dropdownValue, { color: colors.text }]} numberOfLines={1}>
+              {comuna}
+            </Text>
+          </View>
+          <Ionicons name="chevron-down" size={16} color={colors.subtext} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.gpsButton,
+            { backgroundColor: colors.card, borderColor: colors.cardBorder },
+            orden === 'distancia' && { backgroundColor: colors.primary, borderColor: colors.primary },
+          ]}
+          onPress={alternarGps}
+          activeOpacity={0.8}
+          disabled={gpsLoading}
+        >
+          {gpsLoading ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <Ionicons
+              name={orden === 'distancia' ? 'navigate' : 'navigate-outline'}
+              size={17}
+              color={orden === 'distancia' ? '#FFFFFF' : colors.primary}
+            />
+          )}
+          <Text style={[styles.gpsButtonText, { color: orden === 'distancia' ? '#FFFFFF' : colors.text }]}>
+            {orden === 'distancia' ? 'Más cercanas' : 'Por GPS'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {desactualizado && (
@@ -243,7 +276,11 @@ export default function BencinaScreen() {
         <Text style={[styles.statusLabel, { color: colors.subtext }]}>
           {loading
             ? 'Consultando precios...'
-            : `${lista.length} estaciones en ${busqueda.trim() ? `"${busqueda.trim()}"` : REGIONES[region].nombre}`}
+            : `${lista.length} estaciones ${
+                orden === 'distancia'
+                  ? 'ordenadas por cercanía'
+                  : `en ${comuna === 'Todas' ? REGIONES[region].nombre : comuna} · más baratas primero`
+              }`}
         </Text>
       </View>
 
@@ -354,6 +391,68 @@ export default function BencinaScreen() {
           }}
         />
       )}
+      <Modal
+        visible={modalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.card }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Seleccionar Comuna</Text>
+              <TouchableOpacity onPress={() => setModalVisible(false)}>
+                <Ionicons name="close-circle" size={24} color={colors.subtext} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={[styles.modalSearchBox, { backgroundColor: colors.chipBackground }]}>
+              <Ionicons name="search" size={16} color={colors.subtext} />
+              <TextInput
+                style={[styles.modalSearchInput, { color: colors.text }]}
+                placeholder="Filtrar comuna..."
+                placeholderTextColor={colors.subtext}
+                value={modalBusqueda}
+                onChangeText={setModalBusqueda}
+              />
+            </View>
+
+            <FlatList
+              data={comunasModal}
+              keyExtractor={(item) => item}
+              renderItem={({ item }) => {
+                const seleccionada = comuna === item;
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.modalItem,
+                      { borderBottomColor: colors.cardBorder },
+                      seleccionada && {
+                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.12)' : 'rgba(5, 150, 105, 0.1)',
+                      },
+                    ]}
+                    onPress={() => {
+                      setComuna(item);
+                      setModalVisible(false);
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.modalItemText,
+                        { color: colors.text },
+                        seleccionada && { color: colors.primary, fontWeight: '700' },
+                      ]}
+                    >
+                      {item}
+                    </Text>
+                    {seleccionada && <Ionicons name="checkmark" size={18} color={colors.primary} />}
+                  </TouchableOpacity>
+                );
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -387,17 +486,29 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
   chipText: { fontSize: 13, fontWeight: '700' },
   controlsRow: { flexDirection: 'row', marginHorizontal: 20, marginBottom: 10, gap: 8 },
-  sortButton: {
+  dropdownButton: {
     flex: 1,
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+  },
+  dropdownLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  dropdownLabel: { fontSize: 12 },
+  dropdownValue: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  gpsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: 12,
     borderWidth: 1,
   },
-  sortText: { fontSize: 12, fontWeight: '700' },
+  gpsButtonText: { fontSize: 12, fontWeight: '700' },
   offlineBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -472,4 +583,20 @@ const styles = StyleSheet.create({
   emptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 50, gap: 8 },
   emptyTitle: { fontSize: 16, fontWeight: '700' },
   emptySubtitle: { fontSize: 13, textAlign: 'center', maxWidth: 240 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.65)', justifyContent: 'flex-end' },
+  modalContent: { borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, maxHeight: '80%' },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
+  modalTitle: { fontSize: 18, fontWeight: '700' },
+  modalSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+    marginBottom: 12,
+  },
+  modalSearchInput: { flex: 1, fontSize: 14, padding: 0 },
+  modalItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, borderBottomWidth: 1 },
+  modalItemText: { fontSize: 15, flex: 1, paddingRight: 8 },
 });
