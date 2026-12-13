@@ -3,11 +3,14 @@ import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Platform } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
+import { NovedadesAutomaticas } from '../../components/NovedadesModal';
 
 export default function TabLayout() {
   const { colors, isDark } = useTheme();
 
   return (
+    <>
+    <NovedadesAutomaticas />
     <Tabs
       screenOptions={{
         headerShown: false,
@@ -82,5 +85,6 @@ export default function TabLayout() {
         }}
       />
     </Tabs>
+    </>
   );
 }

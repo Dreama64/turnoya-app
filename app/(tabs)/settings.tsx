@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -11,10 +11,14 @@ import {
   SafeAreaView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { useTheme } from '../../context/ThemeContext';
+import { NovedadesModal } from '../../components/NovedadesModal';
 
 export default function SettingsScreen() {
   const { mode, setMode, colors } = useTheme();
+  const [novedadesVisible, setNovedadesVisible] = useState(false);
+  const version = Constants.expoConfig?.version ?? '';
 
   const handleOpenEmail = () => {
     const email = 'sebads128@gmail.com';
@@ -138,28 +142,32 @@ export default function SettingsScreen() {
             <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
           </TouchableOpacity>
 
-          <View
+          <TouchableOpacity
             style={[
               styles.cardItem,
               { marginTop: 10, backgroundColor: colors.card, borderColor: colors.cardBorder },
             ]}
+            onPress={() => setNovedadesVisible(true)}
+            activeOpacity={0.8}
           >
             <View style={[styles.iconCircle, { backgroundColor: 'rgba(16, 185, 129, 0.12)' }]}>
-              <Ionicons name="shield-checkmark-outline" size={20} color={colors.primary} />
+              <Ionicons name="sparkles-outline" size={20} color={colors.primary} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.itemTitle, { color: colors.text }]}>Versión de la aplicación</Text>
+              <Text style={[styles.itemTitle, { color: colors.text }]}>Versión {version} · Novedades</Text>
               <Text style={[styles.itemSubtitle, { color: colors.subtext }]}>
-                TurnoYa v1.0.0 (Chile)
+                Toca para ver qué hay de nuevo
               </Text>
             </View>
-          </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
+          </TouchableOpacity>
         </View>
 
         <Text style={styles.footerNote}>
           TurnoYa es un servicio informativo independiente. Los turnos de farmacias y horarios de atención dependen exclusivamente de las resoluciones del Ministerio de Salud de Chile.
         </Text>
       </ScrollView>
+      <NovedadesModal visible={novedadesVisible} onClose={() => setNovedadesVisible(false)} />
     </SafeAreaView>
   );
 }
