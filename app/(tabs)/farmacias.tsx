@@ -20,6 +20,7 @@ import * as Location from 'expo-location';
 import { fetchFarmacias, RawPharmacy } from '../../services/pharmacyService';
 import { useTheme } from '../../context/ThemeContext';
 import { calculateDistanceKm, formatDistance } from '../../utils/distance';
+import { formatHorario } from '../../utils/horario';
 
 interface PharmacyWithDistance extends RawPharmacy {
   distanceKm?: number;
@@ -404,8 +405,7 @@ export default function FarmaciasScreen() {
                 <View style={[styles.scheduleBox, { backgroundColor: colors.chipBackground }]}>
                   <Ionicons name="time-outline" size={14} color="#0284C7" />
                   <Text style={[styles.scheduleDetail, { color: colors.subtext }]}>
-                    Horario: {item.funcionamiento_hora_apertura || '09:00'} a{' '}
-                    {item.funcionamiento_hora_cierre || '08:30'} hrs
+                    {formatHorario(item.funcionamiento_hora_apertura, item.funcionamiento_hora_cierre)}
                   </Text>
                 </View>
 
