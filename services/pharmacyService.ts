@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
+import { getApiUrl } from '../utils/api';
 
 export interface RawPharmacy {
   fecha: string;
@@ -27,15 +29,20 @@ export async function fetchFarmacias(
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 9000); // 9 segundos de timeout
 
-    const response = await fetch('https://midas.minsal.cl/farmacia_v2/WS/getLocalesTurnos.php', {
-      signal: controller.signal,
-    });
+    // En el navegador, el MINSAL bloquea consultas directas (CORS): se pasa por nuestro servidor.
+    const url =
+      Platform.OS === 'web'
+        ? getApiUrl(`/api/farmacias?region=${encodeURIComponent(regionId)}`)
+        : 'https://midas.minsal.cl/farmacia_v2/WS/getLocalesTurnos.php';
+    const response = await fetch(url, { signal: controller.signal });
     clearTimeout(timeoutId);
 
     if (!response.ok) throw new Error('Respuesta inválida del servidor MINSAL');
 
     const rawData: RawPharmacy[] = await response.json();
-    const regionData = rawData.filter((item) => item.fk_region === regionId);
+    const regionData = Array.isArray(rawData)
+      ? rawData.filter((item) => String(item.fk_region) === regionId)
+      : [];
 
     if (regionData.length > 0) {
       // Guardar en respaldo local
