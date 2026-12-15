@@ -10,14 +10,14 @@ function WebFrame({ children }: { children: React.ReactNode }) {
   const { width } = useWindowDimensions();
   if (Platform.OS !== 'web') return <>{children}</>;
 
-  const ancho = width > 600;
+  const ancho = width > 860;
   return (
     <View style={{ flex: 1, alignItems: 'center', backgroundColor: isDark ? '#060A14' : '#E2E8F0' }}>
       <View
         style={{
           flex: 1,
           width: '100%',
-          maxWidth: 560,
+          maxWidth: 820,
           backgroundColor: colors.background,
           ...(ancho ? { borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.cardBorder } : {}),
         }}
