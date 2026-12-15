@@ -11,6 +11,11 @@ const ESTACIONES_PATH = '/api/v4/estaciones';
 const TIMEOUT_MS = 30000;
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutos
 
+// Algunas estaciones informan precios de relleno (ej. $1). Fuera de este rango (CLP por litro)
+// el precio se considera erróneo y no se muestra.
+const PRECIO_MIN = 300;
+const PRECIO_MAX = 5000;
+
 // Códigos de combustible de la CNE: asistido y autoservicio.
 const CODIGOS_COMBUSTIBLE = ['93', '95', '97', 'DI', 'KE', 'A93', 'A95', 'A97', 'ADI', 'AKE'];
 
@@ -191,7 +196,7 @@ function normalizar(raw: any): EstacionCNE | null {
     const p = rawPrecios[codigo];
     if (!p || typeof p !== 'object') continue;
     const precio = parseFloat(p.precio);
-    if (!isFinite(precio) || precio <= 0) continue; // sin precio real => no se muestra
+    if (!isFinite(precio) || precio < PRECIO_MIN || precio > PRECIO_MAX) continue; // precio irreal => no se muestra
     precios[codigo] = {
       precio,
       fecha: texto(p.fecha_actualizacion),
